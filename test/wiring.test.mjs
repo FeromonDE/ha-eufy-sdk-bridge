@@ -279,10 +279,14 @@ test("ws: device.set holds a mode write for confirmation before sending it, and 
     sending: (sn, name, value) => calls.push(["sending", sn, name, value]),
     failed: (sn, name) => calls.push(["failed", sn, name]),
   };
-  ctx.eufy.setProperty = async (sn, name, value) => {
-    calls.push(["setProperty", sn, name, value]);
-    if (sn === "BAD1") throw new Error("not reachable");
-  };
+  ctx.eufy.getDevice = async (sn) => ({
+    arming: () => ({
+      async setMode(value) {
+        calls.push(["setMode", sn, value]);
+        if (sn === "BAD1") throw new Error("not reachable");
+      },
+    }),
+  });
 
   const ok = await wsCall(ctx, { id: 1, cmd: "device.set", sn: "ST1", name: "armingMode", value: 1 });
   assert.equal(ok[0].ok, true);
@@ -290,9 +294,9 @@ test("ws: device.set holds a mode write for confirmation before sending it, and 
   assert.equal(bad[0].ok, false);
   assert.deepEqual(calls, [
     ["sending", "ST1", "armingMode", 1],
-    ["setProperty", "ST1", "armingMode", 1],
+    ["setMode", "ST1", 1],
     ["sending", "BAD1", "armingMode", 1],
-    ["setProperty", "BAD1", "armingMode", 1],
+    ["setMode", "BAD1", 1],
     ["failed", "BAD1", "armingMode"],
   ]);
 
