@@ -91,6 +91,8 @@ export function loadConfig(env = process.env) {
     // instead of the one bundled here. Default ON to match existing behavior; set GO2RTC_ENABLE=0 to skip
     // spawning it.
     go2rtcEnable: env.GO2RTC_ENABLE == null ? true : truthy(env.GO2RTC_ENABLE),
+    // Disable live audio sources in generated go2rtc streams; recordings and camera settings are unchanged.
+    go2rtcAudio: env.GO2RTC_AUDIO == null ? true : truthy(env.GO2RTC_AUDIO),
     // The ports go2rtc listens on. The generated go2rtc.yaml, the `stream.start` RTSP URL and the
     // consumer probe all read these, so moving go2rtc off a port another go2rtc already holds (Frigate's,
     // or the go2rtc add-on beside a host-networked bridge) is one variable, not a hand-edited YAML.

@@ -1,0 +1,62 @@
+name: Publish bridge 0.8.2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/publish-0.8.2.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: publish-bridge-0-8-2
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/feromonde/ha-eufy-sdk-bridge
+      VERSION: 0.8.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        id: version
+        run: |
+          set -eu
+          if [ "$(node -p "require('./package.json').version")" != "$VERSION" ] || gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable arm64 emulation
+        if: steps.version.outputs.publish == 'true'
+        run: docker run --rm --privileged tonistiigi/binfmt --install arm64
+
+      - name: Configure builder
+        if: steps.version.outputs.publish == 'true'
+        run: docker buildx create --use --name eufy-release --driver docker-container
+
+      - name: Publish multi-arch image
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          set -eu
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" --push .
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          docker run --rm --entrypoint /usr/local/bin/go2rtc "$IMAGE:$VERSION" -version
+
+      - name: Publish stable release
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Eufy SDK Bridge v$VERSION" --notes "Add GO2RTC_AUDIO=0 for video-only live streams; defaults to audio enabled. go2rtc 1.10.0 and SDK 0.6.0 retained. Image: $IMAGE:$VERSION (linux/amd64 and linux/arm64)."

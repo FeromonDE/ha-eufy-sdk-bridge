@@ -80,3 +80,13 @@ test("EUFY_ACCOUNT_NAME overrides command attribution name", () => {
   assert.equal(loadConfig({ ...base, EUFY_ACCOUNT_NAME: "  Home Assistant  " }).cfg.accountName, "Home Assistant");
   assert.equal(loadConfig({ ...base, EUFY_ACCOUNT_NAME: "   " }).cfg.accountName, undefined);
 });
+
+test("GO2RTC_AUDIO is on by default and can be disabled or re-enabled", () => {
+  assert.equal(loadConfig(base).cfg.go2rtcAudio, true);
+  for (const value of ["0", "false", "off", "no"]) {
+    assert.equal(loadConfig({ ...base, GO2RTC_AUDIO: value }).cfg.go2rtcAudio, false);
+  }
+  for (const value of ["1", "true", "on", "yes"]) {
+    assert.equal(loadConfig({ ...base, GO2RTC_AUDIO: value }).cfg.go2rtcAudio, true);
+  }
+});

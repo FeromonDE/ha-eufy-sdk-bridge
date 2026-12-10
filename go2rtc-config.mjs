@@ -1,7 +1,7 @@
 // Write go2rtc.yaml from the live device list, so a camera appears with nobody editing YAML.
 //
 // Video is pulled directly as normalized Annex-B unless TRANSCODE_H264 opts into FFmpeg.
-// Audio uses the upstream ADTS and Opus sources.
+// Audio uses the upstream ADTS and Opus sources unless GO2RTC_AUDIO=0.
 //
 // The file contains real serials, so it is gitignored and generated at startup.
 import { writeFile, mkdir } from "node:fs/promises";
@@ -62,15 +62,17 @@ export async function writeGo2rtcConfig(cfg, devices) {
       ...(view.outputs ?? []),
     ])) {
       const base = `http://${cfg.selfHost}:${cfg.port}`;
-      const audioPath = view.stream.replace(/^\/stream\//, "/audio/");
       lines.push(`  ${view.id}:`);
       lines.push(
         cfg.transcodeH264?.includes(d.sn)
           ? `    - ffmpeg:${base}${view.stream}${video}#async${input}`
           : `    - ${base}${view.stream}`,
       );
-      lines.push(`    - ${base}${audioPath}`);
-      lines.push(`    - ffmpeg:${view.id}#audio=opus#raw=-af asetpts=N/SR/TB`);
+      if (cfg.go2rtcAudio !== false) {
+        const audioPath = view.stream.replace(/^\/stream\//, "/audio/");
+        lines.push(`    - ${base}${audioPath}`);
+        lines.push(`    - ffmpeg:${view.id}#audio=opus#raw=-af asetpts=N/SR/TB`);
+      }
     }
   }
   const yaml = lines.join("\n") + "\n";

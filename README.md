@@ -38,6 +38,11 @@ docker run -d --name eufy-bridge --network host \
 
 or with Compose (`cp .env.example .env` first): `docker compose up -d`.
 
+Set `GO2RTC_AUDIO=0` in the container environment (or `.env` for Compose) and recreate the container to
+serve video-only go2rtc streams for all cameras and optical views. This removes both the AAC source and
+the FFmpeg Opus loopback. `GO2RTC_AUDIO=1` (default) restores audio. Direct `/audio` endpoints, camera
+microphone settings and recorded clips are unaffected.
+
 > **Password with `#`, `$`, spaces or quotes?** Wrap it in single quotes in `.env`
 > (`EUFY_PASSWORD='pa#ss$word'`). Unquoted, Compose treats ` #` as the start of a comment and expands
 > `$NAME`. Double quotes still expand `$`. Either way the bridge gets a different password and the

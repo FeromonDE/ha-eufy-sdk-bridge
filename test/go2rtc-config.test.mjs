@@ -181,3 +181,39 @@ test("a camera listed for transcoding has every optical view converted", async (
   );
   assert.ok(yaml.includes("    - http://127.0.0.1:3000/stream/SINGLE\n"));
 });
+
+test("GO2RTC_AUDIO=0 removes AAC and Opus sources from all streams, including optical outputs", async () => {
+  const devices = [
+    ...cams,
+    {
+      sn: "DUAL",
+      model: "T8E00",
+      stream: "/stream/DUAL",
+      views: [
+        {
+          id: "DUAL",
+          stream: "/stream/DUAL",
+          outputs: [{ id: "DUAL_HD", stream: "/stream/DUAL?quality=hd" }],
+        },
+        { id: "DUAL_view_1", stream: "/stream/DUAL?view=1" },
+      ],
+    },
+  ];
+  const { cfg } = loadConfig({ GO2RTC_AUDIO: "0", TRANSCODE_H264: "DUAL" });
+  const { yaml, sns } = await generate(cfg, devices);
+  assert.deepEqual(sns, ["CAM1", "CAM2", "DUAL"]);
+  assert.doesNotMatch(yaml, /\/audio\/|#audio=/);
+  assert.ok(yaml.includes("CAM1:\n    - http://127.0.0.1:3000/stream/CAM1\n"));
+  for (const [id, stream] of [
+    ["DUAL", "/stream/DUAL"],
+    ["DUAL_HD", "/stream/DUAL?quality=hd"],
+    ["DUAL_view_1", "/stream/DUAL?view=1"],
+  ]) {
+    assert.ok(yaml.includes(`${id}:\n    - ffmpeg:http://127.0.0.1:3000${stream}#video=h264`));
+  }
+});
+
+test("GO2RTC_AUDIO=1 restores the original generated audio sources", async () => {
+  const { yaml } = await generate(loadConfig({ GO2RTC_AUDIO: "1" }).cfg);
+  assert.equal(yaml, (await generate()).yaml);
+});
