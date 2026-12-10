@@ -216,6 +216,12 @@ test("Full HD flows through advertised sources, HTTP and go2rtc without replacin
   await pulled.reader.cancel();
   h.ctx.cfg.go2rtcConfig = path.join(h.dir, "go2rtc.yaml");
   await writeGo2rtcConfig(h.ctx.cfg, reply.devices);
+  const videoOnly = await fs.readFile(h.ctx.cfg.go2rtcConfig, "utf8");
+  assert.doesNotMatch(videoOnly, /\/audio\/|#audio=/);
+  for (const source of views.flatMap((view) => [view, ...view.outputs])) {
+    assert.ok(videoOnly.includes(`  ${source.id}:\n    - http://127.0.0.1:3000${source.stream}\n`));
+  }
+  await writeGo2rtcConfig({ ...h.ctx.cfg, go2rtcAudio: true }, reply.devices);
   const config = await fs.readFile(h.ctx.cfg.go2rtcConfig, "utf8");
   for (const source of views.flatMap((view) => [view, ...view.outputs])) {
     const audioPath = source.stream.replace(/^\/stream\//, "/audio/");
