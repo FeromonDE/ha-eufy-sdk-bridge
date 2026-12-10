@@ -138,13 +138,13 @@ test("screen.take and last-screen isolate optics through the advertised WS and H
     device.views.map((v) => v.lastScreen),
     [`/last-screen/${SN}`, `/last-screen/${SN}?view=1`],
   );
-  assert.equal((await h.ws("screen.take")).bytes, 12);
-  assert.equal((await h.ws("screen.take", { view: 1 })).bytes, 12);
+  assert.equal((await h.ws("screen.take")).bytes, syntheticJpeg("jpeg-optic-0").length);
+  assert.equal((await h.ws("screen.take", { view: 1 })).bytes, syntheticJpeg("jpeg-optic-1").length);
   assert.deepEqual(h.calls.snapshots, [undefined, { view: 1 }]);
   for (const view of [0, 1]) {
     const response = await fetch(`${h.base}${device.views[view].lastScreen}`);
     assert.equal(response.status, 200);
-    assert.equal(await response.text(), `jpeg-optic-${view}`);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), syntheticJpeg(`jpeg-optic-${view}`));
     assert.ok(response.headers.get("x-saved-at"));
   }
   assert.deepEqual(h.calls.events, [
