@@ -65,7 +65,9 @@ export async function writeGo2rtcConfig(cfg, devices) {
       const audioPath = view.stream.replace(/^\/stream\//, "/audio/");
       lines.push(`  ${view.id}:`);
       lines.push(
-        cfg.transcodeH264?.includes(d.sn) ? `    - ffmpeg:${base}${view.stream}${video}#async${input}` : `    - ${base}${view.stream}`,
+        cfg.transcodeH264?.includes(d.sn)
+          ? `    - ffmpeg:${base}${view.stream}${video}#async${input}`
+          : `    - ${base}${view.stream}`,
       );
       lines.push(`    - ${base}${audioPath}`);
       lines.push(`    - ffmpeg:${view.id}#audio=opus#raw=-af asetpts=N/SR/TB`);
