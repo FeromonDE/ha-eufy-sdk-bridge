@@ -10,12 +10,15 @@ import { loadConfig } from "../src/config.mjs";
 import { createState } from "../src/state.mjs";
 import { createHttpHandler } from "../src/http-routes.mjs";
 
+const jpeg = (label) =>
+  Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(label), Buffer.from([0xff, 0xd9])]);
+
 function setup({ live = true, event = true, removed = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "screen-"));
   const liveFile = path.join(dir, "last-live-CAM1.jpg");
   const eventFile = path.join(dir, "last-event-CAM1.jpg");
-  if (live) fs.writeFileSync(liveFile, "SCREEN");
-  if (event) fs.writeFileSync(eventFile, "EVENT");
+  if (live) fs.writeFileSync(liveFile, jpeg("SCREEN"));
+  if (event) fs.writeFileSync(eventFile, jpeg("EVENT"));
   // the event is NEWER than the last screen - the case "mode=screen" exists for
   if (live && event) {
     const t = Date.now() / 1000;
@@ -68,7 +71,7 @@ test("/last-screen serves the last watched picture with its time, even when an e
   const { handler, wakes } = setup();
   const r = await get(handler, "/last-screen/CAM1");
   assert.equal(r.code, 200);
-  assert.equal(String(r.body), "SCREEN");
+  assert.deepEqual(r.body, jpeg("SCREEN"));
   assert.match(r.headers["x-saved-at"], /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(wakes(), 0);
 });
@@ -90,21 +93,21 @@ test("/snapshot?mode=screen prefers the last screen over a newer event, without 
   const { handler, wakes } = setup();
   const r = await get(handler, "/snapshot/CAM1?mode=screen");
   assert.equal(r.code, 200);
-  assert.equal(String(r.body), "SCREEN");
+  assert.deepEqual(r.body, jpeg("SCREEN"));
   assert.equal(wakes(), 0);
 });
 
 test("/snapshot without a mode still serves the newer picture (the event) - default unchanged", async () => {
   const { handler } = setup();
   const r = await get(handler, "/snapshot/CAM1");
-  assert.equal(String(r.body), "EVENT");
+  assert.deepEqual(r.body, jpeg("EVENT"));
 });
 
 test("/snapshot?mode=screen falls back to the event picture for a camera never watched", async () => {
   const { handler, wakes } = setup({ live: false });
   const r = await get(handler, "/snapshot/CAM1?mode=screen");
   assert.equal(r.code, 200);
-  assert.equal(String(r.body), "EVENT");
+  assert.deepEqual(r.body, jpeg("EVENT"));
   assert.equal(wakes(), 0);
 });
 
