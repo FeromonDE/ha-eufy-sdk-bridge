@@ -10,8 +10,7 @@ import { loadConfig } from "../src/config.mjs";
 import { createState } from "../src/state.mjs";
 import { createHttpHandler } from "../src/http-routes.mjs";
 
-const jpeg = (label) =>
-  Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(label), Buffer.from([0xff, 0xd9])]);
+const jpeg = (label) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(label), Buffer.from([0xff, 0xd9])]);
 
 function setup({ live = true, event = true, removed = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "screen-"));
