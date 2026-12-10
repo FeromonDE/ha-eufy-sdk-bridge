@@ -250,10 +250,10 @@ test("unsupported or malformed Full-HD selections do not open media or hide behi
 
 test("a stored Full-HD preview can retain the same optic's native picture without opening media", async (t) => {
   const h = await setup(t, { outputs: ["1080p"] });
-  await fs.writeFile(path.join(h.dir, `last-live-${SN}_view_1.jpg`), "same-optic-stored");
+  await fs.writeFile(path.join(h.dir, `last-live-${SN}_view_1.jpg`), syntheticJpeg("same-optic-stored"));
   const response = await fetch(`${h.base}/snapshot/${SN}?view=1&outputResolution=1080p&mode=stored`);
   assert.equal(response.status, 200);
-  assert.equal(await response.text(), "same-optic-stored");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), syntheticJpeg("same-optic-stored"));
   assert.equal(h.calls.snapshots.length, 0);
   assert.equal(h.calls.opens.length, 0);
 });
