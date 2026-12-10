@@ -36,7 +36,7 @@ test("every camera video stream defaults to direct HTTP", async () => {
 });
 
 test("each camera's audio is read by go2rtc itself, with an Opus loopback for WebRTC", async () => {
-  const { yaml } = await generate();
+  const { yaml } = await generate({ go2rtcAudio: true });
   assert.ok(
     yaml.includes(
       "/stream/CAM1\n    - http://127.0.0.1:3000/audio/CAM1\n    - ffmpeg:CAM1#audio=opus#raw=-af asetpts=N/SR/TB\n",
@@ -46,7 +46,7 @@ test("each camera's audio is read by go2rtc itself, with an Opus loopback for We
 });
 
 test("secondary NVR audio and Opus loopback retain the advertised optical source", async () => {
-  const { yaml } = await generate({}, [
+  const { yaml } = await generate({ go2rtcAudio: true }, [
     {
       sn: "CAMERA_S4",
       model: "T8E00",
@@ -215,5 +215,12 @@ test("GO2RTC_AUDIO=0 removes AAC and Opus sources from all streams, including op
 
 test("GO2RTC_AUDIO=1 restores the original generated audio sources", async () => {
   const { yaml } = await generate(loadConfig({ GO2RTC_AUDIO: "1" }).cfg);
+  assert.equal(yaml, (await generate({ go2rtcAudio: true })).yaml);
+  assert.match(yaml, /\/audio\/CAM1/);
+});
+
+test("audio sources are absent by default", async () => {
+  const { yaml } = await generate(loadConfig({}).cfg);
+  assert.doesNotMatch(yaml, /\/audio\/|#audio=/);
   assert.equal(yaml, (await generate()).yaml);
 });

@@ -38,9 +38,9 @@ docker run -d --name eufy-bridge --network host \
 
 or with Compose (`cp .env.example .env` first): `docker compose up -d`.
 
-Set `GO2RTC_AUDIO=0` in the container environment (or `.env` for Compose) and recreate the container to
-serve video-only go2rtc streams for all cameras and optical views. This removes both the AAC source and
-the FFmpeg Opus loopback. `GO2RTC_AUDIO=1` (default) restores audio. Direct `/audio` endpoints, camera
+By default (`GO2RTC_AUDIO=0`), go2rtc serves video-only streams for all cameras and optical views,
+without the AAC source or the FFmpeg Opus loopback. To enable live audio, set `GO2RTC_AUDIO=1` in the
+container environment (or `.env` for Compose) and recreate the container. Direct `/audio` endpoints, camera
 microphone settings and recorded clips are unaffected.
 
 > **Password with `#`, `$`, spaces or quotes?** Wrap it in single quotes in `.env`
