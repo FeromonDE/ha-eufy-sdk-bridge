@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { normalizeAnnexB, splitAnnexBNals } from "../src/annexb-stream.mjs";
+import { createAnnexBNormalizer, normalizeAnnexB, splitAnnexBNals } from "../src/annexb-stream.mjs";
 
 const s3 = (...bytes) => Buffer.from([0, 0, 1, ...bytes]);
 const s4 = (...bytes) => Buffer.from([0, 0, 0, 1, ...bytes]);
@@ -45,4 +45,13 @@ test("H265 first frame is normalized to VPS, SPS, PPS, then IDR", () => {
     splitAnnexBNals(out).map((n) => (n[0] >> 1) & 0x3f),
     [32, 33, 34, 19],
   );
+});
+
+test("raw byte buffers in an object-mode readable remain intact", async () => {
+  const stream = createAnnexBNormalizer();
+  const data = s4(0x65, 3);
+  stream.end(data);
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), data);
 });
