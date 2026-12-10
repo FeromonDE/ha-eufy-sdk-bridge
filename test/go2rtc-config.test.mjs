@@ -1,28 +1,183 @@
+// The generated go2rtc config is what every consumer ends up pulling, so its source lines carry the
+// flags that decide whether a stream is usable. `#async` re-stamps frames from the wall clock: without
+// it the eufy feed's own timestamps (dts 0, then a jump) make Home Assistant abort a picture that is
+// already flowing — "Timestamp discontinuity detected: last dts = 0, dts = 4219155056". Audio is read by
+// go2rtc itself: `ffmpeg:…#audio=copy` cannot write raw ADTS to RTSP ("AAC with no global headers"), and
+// a failed audio source takes the whole audio track with it.
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { writeGo2rtcConfig } from "../go2rtc-config.mjs";
+import { loadConfig } from "../src/config.mjs";
+import { createState } from "../src/state.mjs";
+import { createWsServer } from "../src/ws-server.mjs";
 
-const cams = [{ sn: "CAM1", stream: "/stream/CAM1" }, { sn: "SENSOR1" }];
+const cams = [
+  { sn: "CAM1", stream: "/stream/CAM1" },
+  { sn: "CAM2", stream: "/stream/CAM2" },
+  { sn: "SENSOR1" }, // no stream path → not a camera, must not appear
+];
 
-async function generate() {
+async function generate(extra = {}, devices = cams) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "go2rtc-"));
   const file = path.join(dir, "go2rtc.yaml");
-  const sns = await writeGo2rtcConfig({ go2rtcConfig: file, selfHost: "127.0.0.1", port: 3000 }, cams);
+  const sns = await writeGo2rtcConfig({ selfHost: "127.0.0.1", port: 3000, ...extra, go2rtcConfig: file }, devices);
   return { yaml: fs.readFileSync(file, "utf8"), sns };
 }
 
-test("go2rtc consumes the normalized HTTP stream directly without ffmpeg", async () => {
+test("every camera video stream defaults to direct HTTP", async () => {
   const { yaml, sns } = await generate();
-  assert.deepEqual(sns, ["CAM1"]);
-  assert.match(yaml, /CAM1: http:\/\/127\.0\.0\.1:3000\/stream\/CAM1/);
-  assert.doesNotMatch(yaml, /ffmpeg:/);
+  assert.deepEqual(sns, ["CAM1", "CAM2"]);
+  assert.match(yaml, /\n {2}CAM1:\n {4}- http:\/\/127\.0\.0\.1:3000\/stream\/CAM1\n/);
+});
+
+test("each camera's audio is read by go2rtc itself, with an Opus loopback for WebRTC", async () => {
+  const { yaml } = await generate();
+  assert.ok(
+    yaml.includes(
+      "/stream/CAM1\n    - http://127.0.0.1:3000/audio/CAM1\n    - ffmpeg:CAM1#audio=opus#raw=-af asetpts=N/SR/TB\n",
+    ),
+  );
+  assert.ok(!yaml.includes("audio=copy"), "an ffmpeg copy of raw ADTS fails on RTSP and loses the audio track");
+});
+
+test("secondary NVR audio and Opus loopback retain the advertised optical source", async () => {
+  const { yaml } = await generate({}, [
+    {
+      sn: "CAMERA_S4",
+      model: "T8E00",
+      name: "Driveway PoE S4",
+      deviceClass: "other",
+      stream: "/stream/CAMERA_S4",
+      views: [
+        { view: 1, id: "CAMERA_S4_view_1", stream: "/stream/CAMERA_S4?view=1", snapshot: "/snapshot/CAMERA_S4?view=1" },
+      ],
+    },
+  ]);
+  assert.ok(
+    yaml.includes(
+      "CAMERA_S4_view_1:\n    - http://127.0.0.1:3000/stream/CAMERA_S4?view=1\n    - http://127.0.0.1:3000/audio/CAMERA_S4?view=1\n    - ffmpeg:CAMERA_S4_view_1#audio=opus#raw=-af asetpts=N/SR/TB\n",
+    ),
+  );
+});
+
+// An H.265 camera plays nowhere that lacks an H.265 decoder (a Pi's Chromium, WebRTC in desktop Chrome),
+// so a listed camera is converted to H.264, scaled, with an even height, and rate-capped (go2rtc-config.mjs
+// says why: uncapped, the live view froze); the rest are still copied.
+const CAP = "#raw=-maxrate 1500k -bufsize 1000k";
+
+test("a camera listed for transcoding is converted to H.264 at the set width, rate-capped", async () => {
+  const { yaml } = await generate({ transcodeH264: ["CAM2"], transcodeWidth: 1280 });
+  assert.ok(
+    yaml.includes(`    - ffmpeg:http://127.0.0.1:3000/stream/CAM2#video=h264#width=1280#height=-2${CAP}#async\n`),
+  );
+  assert.ok(yaml.includes("    - http://127.0.0.1:3000/stream/CAM1\n"));
+});
+
+test("a camera listed for transcoding keeps its own size when no width is set, still rate-capped", async () => {
+  const { yaml } = await generate({ transcodeH264: ["CAM2"] });
+  assert.ok(yaml.includes(`    - ffmpeg:http://127.0.0.1:3000/stream/CAM2#video=h264${CAP}#async\n`));
 });
 
 test("a device without a stream path is left out", async () => {
   const { yaml } = await generate();
   assert.ok(!yaml.includes("SENSOR1"), "non-camera devices must not become go2rtc streams");
+});
+
+test("go2rtc listens on 1984/8554/8555 by default", async () => {
+  const { yaml } = await generate();
+  assert.match(yaml, /api:\n  listen: ":1984"\nrtsp:\n  listen: ":8554"\nwebrtc:\n  listen: ":8555"\n/);
+});
+
+test("moved go2rtc ports reach both the YAML and the stream.start RTSP URL", async () => {
+  const ctx = loadConfig({
+    EUFY_EMAIL: "x@y.z",
+    EUFY_PASSWORD: "pw",
+    GO2RTC_API_PORT: "11984",
+    GO2RTC_RTSP_PORT: "18554",
+    GO2RTC_WEBRTC_PORT: "18555",
+  });
+  const { yaml } = await generate(ctx.cfg);
+  assert.match(yaml, /api:\n  listen: ":11984"\nrtsp:\n  listen: ":18554"\nwebrtc:\n  listen: ":18555"\n/);
+
+  ctx.state = createState();
+  ctx.state.flags.ready = true; // stream.start needs an authenticated session
+  ctx.eufy = {};
+  Object.assign(ctx, createWsServer(ctx, http.createServer()));
+  const sent = [];
+  const ws = { readyState: 1, OPEN: 1, send: (s) => sent.push(JSON.parse(s)) };
+  await ctx.handleMessage(ws, Buffer.from(JSON.stringify({ id: 1, cmd: "stream.start", sn: "CAM1" })));
+  assert.equal(sent[0].rtsp, "rtsp://127.0.0.1:18554/CAM1");
+});
+
+test("known indoor H.264 feeds stay direct", async () => {
+  const { yaml, sns } = await generate({}, [
+    { sn: "INDOOR1", model: "T8400", stream: "/stream/INDOOR1" },
+    { sn: "INDOOR2", model: "T8410", stream: "/stream/INDOOR2" },
+    { sn: "OTHER", model: "T8416", stream: "/stream/OTHER" },
+    { sn: "UNKNOWN", stream: "/stream/UNKNOWN" },
+  ]);
+  assert.deepEqual(sns, ["INDOOR1", "INDOOR2", "OTHER", "UNKNOWN"]);
+  assert.ok(yaml.includes('ffmpeg:\n  eufy_h264: "-analyzeduration 0 -probesize 32768 -f h264 -i {input}"\n'));
+  for (const sn of ["INDOOR1", "INDOOR2"]) {
+    assert.ok(yaml.includes(`${sn}:\n    - http://127.0.0.1:3000/stream/${sn}\n`));
+  }
+  for (const sn of ["OTHER", "UNKNOWN"]) {
+    assert.ok(yaml.includes(`${sn}:\n    - http://127.0.0.1:3000/stream/${sn}\n`));
+  }
+});
+
+test("known H.265 feeds stay direct by default", async () => {
+  const { yaml } = await generate({}, [
+    { sn: "SOLO", model: "T8170", stream: "/stream/SOLO" },
+    { sn: "LOCK", model: "T8530", stream: "/stream/LOCK" },
+    { sn: "INDOOR", model: "T8410", stream: "/stream/INDOOR" },
+  ]);
+  assert.ok(yaml.includes('  eufy_hevc: "-analyzeduration 0 -probesize 32768 -f hevc -i {input}"\n'));
+  assert.ok(yaml.includes("SOLO:\n    - http://127.0.0.1:3000/stream/SOLO\n"));
+  // The T8530 has sent both H.264 and H.265 depending on how its live view starts: keep the probe.
+  assert.ok(yaml.includes("LOCK:\n    - http://127.0.0.1:3000/stream/LOCK\n"));
+  assert.ok(yaml.includes("INDOOR:\n    - http://127.0.0.1:3000/stream/INDOOR\n"));
+});
+
+test("the input selection also preserves advertised optical-view paths", async () => {
+  const { yaml } = await generate({}, [
+    {
+      sn: "INDOOR",
+      model: "T8410",
+      stream: "/stream/INDOOR",
+      views: [{ id: "INDOOR_MAIN", stream: "/stream/INDOOR?view=main" }],
+    },
+  ]);
+  assert.ok(yaml.includes("INDOOR_MAIN:\n    - http://127.0.0.1:3000/stream/INDOOR?view=main\n"));
+});
+
+// TRANSCODE_H264 lists physical cameras, so a dual-lens camera (an S4) has both of its views converted,
+// each keeping its own id and query. Shape from fubo08's S4/E40 inventory on #151.
+test("a camera listed for transcoding has every optical view converted", async () => {
+  const { yaml } = await generate({ transcodeH264: ["DUAL"], transcodeWidth: 1920 }, [
+    {
+      sn: "DUAL",
+      model: "T8E00",
+      stream: "/stream/DUAL",
+      views: [
+        { view: 0, id: "DUAL", stream: "/stream/DUAL" },
+        { view: 1, id: "DUAL_view_1", stream: "/stream/DUAL?view=1" },
+      ],
+    },
+    { sn: "SINGLE", model: "T8P00", stream: "/stream/SINGLE" },
+  ]);
+  assert.ok(
+    yaml.includes(`    - ffmpeg:http://127.0.0.1:3000/stream/DUAL#video=h264#width=1920#height=-2${CAP}#async\n`),
+  );
+  assert.ok(
+    yaml.includes(
+      `    - ffmpeg:http://127.0.0.1:3000/stream/DUAL?view=1#video=h264#width=1920#height=-2${CAP}#async\n`,
+    ),
+  );
+  assert.ok(yaml.includes("    - http://127.0.0.1:3000/stream/SINGLE\n"));
 });

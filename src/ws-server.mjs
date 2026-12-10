@@ -7,13 +7,14 @@ import { listLightEffects } from "@mega-yfue/eufy-sdk";
 import { SOLIX_CONTROLS, SOLIX_DISABLED } from "./solix.mjs";
 import { redactSecrets } from "./redact.mjs";
 import { cameraViews, cameraView, validView } from "./camera-views.mjs";
+import { takeScreenshot } from "./screenshot.mjs";
 
 /**
  * Arming writes use the bound arming capability directly. This avoids the generic property path's
  * cloud lookup before the P2P write; HA state is still non-optimistic and changes only on a real
  * event/readback.
  */
-export async function setDeviceProperty(ctx, sn, name, value) {
+export async function setDeviceProperty(ctx, sn, name, value, live) {
   if (name === "armingMode") {
     const dev = await ctx.eufy.getDevice(sn);
     const arming = dev.arming?.();
@@ -23,7 +24,7 @@ export async function setDeviceProperty(ctx, sn, name, value) {
     await arming.setMode(value);
     return;
   }
-  await ctx.eufy.setProperty(sn, name, value);
+  await (live ?? ctx.eufy).setProperty(sn, name, value);
 }
 
 // Commands that require an authenticated eufy session — gated in one place before dispatch. (auth.* and
@@ -36,6 +37,7 @@ const AUTHED_COMMANDS = new Set([
   "device.action",
   "device.reboot",
   "event.refresh",
+  "screen.take",
   "light.effects",
   "config.get",
   "config.set",
@@ -55,12 +57,23 @@ export function createWsServer(ctx, httpServer) {
     for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(s);
   };
 
-  // The device as seen through the session of a /stream that is live for it, or null when none is.
-  const liveDeviceFor = async (sn) => {
+  // The client behind a /stream that is live for this camera, or null when none is (or its login failed).
+  const liveClientFor = async (sn) => {
     const lease = ctx.state.activeStreams?.get(sn)?.lease;
     if (!lease) return null;
     try {
-      return await (await lease).getDevice(sn);
+      return await lease;
+    } catch {
+      return null; // that session failed meanwhile: the control client takes the command
+    }
+  };
+
+  // The device as seen through the session of a /stream that is live for it, or null when none is.
+  const liveDeviceFor = async (sn) => {
+    const live = await liveClientFor(sn);
+    if (!live) return null;
+    try {
+      return await live.getDevice(sn);
     } catch {
       return null; // that session failed meanwhile: the control client takes the command
     }
@@ -161,13 +174,22 @@ export function createWsServer(ctx, httpServer) {
         }
         case "device.set": {
           const t0 = Date.now();
-          dbg(`device.set → setProperty sn=${msg.sn} name=${msg.name} value=${JSON.stringify(msg.value)}`);
+          // A write to a camera that is streaming goes through the stream's own P2P session, as a PTZ command
+          // does (see device.action): that session is connected and has the camera awake, while the control
+          // client's session to a battery camera has usually dropped or the camera slept. Some properties are
+          // also tied to the streaming session itself — a camera's spotlight lights for the client that streams.
+          const liveClient = await liveClientFor(msg.sn);
+          const live = typeof liveClient?.setProperty === "function" ? liveClient : null;
+          const via = live ? " via the live stream's session" : "";
+          dbg(`device.set → setProperty sn=${msg.sn} name=${msg.name} value=${JSON.stringify(msg.value)}${via}`);
+          ctx.armingConfirm?.sending(msg.sn, msg.name, msg.value);
           try {
-            await setDeviceProperty(ctx, msg.sn, msg.name, msg.value);
-            dbg(`device.set OK sn=${msg.sn} name=${msg.name} (${Date.now() - t0}ms)`);
+            await setDeviceProperty(ctx, msg.sn, msg.name, msg.value, live);
+            dbg(`device.set OK sn=${msg.sn} name=${msg.name} (${Date.now() - t0}ms)${via}`);
           } catch (e) {
+            ctx.armingConfirm?.failed(msg.sn, msg.name);
             console.error(
-              `[bridge] device.set FAILED sn=${msg.sn} name=${msg.name} (${Date.now() - t0}ms): ${e?.name ?? "Error"}: ${e?.message ?? e}`,
+              `[bridge] device.set FAILED sn=${msg.sn} name=${msg.name} (${Date.now() - t0}ms)${via}: ${e?.name ?? "Error"}: ${e?.message ?? e}`,
             );
             throw e; // outer catch surfaces it to the frontend (+ triggers session recovery if kicked)
           }
@@ -235,6 +257,11 @@ export function createWsServer(ctx, httpServer) {
           const changed = ctx.forceRefreshEventImage ? await ctx.forceRefreshEventImage(msg.sn) : false;
           return reply({ changed });
         }
+        case "screen.take": {
+          // "Take screenshot" button: a fresh still from the camera (wakes a battery camera), kept as its
+          // last screen and announced with lastScreenUpdated. Answers { bytes }.
+          return reply(await takeScreenshot(ctx, msg.sn, msg.view === undefined ? 0 : msg.view));
+        }
         case "light.effects": {
           // The smart-light effect gallery (id + display name) for HA's effect_list. Cached; pass
           // { refresh:true } to rebuild. Only the entries the SDK can actually drive over the wire.
@@ -264,12 +291,17 @@ export function createWsServer(ctx, httpServer) {
         }
         case "stream.start": {
           const view = msg.view === undefined ? 0 : msg.view;
+          const outputResolution = msg.outputResolution;
+          if (outputResolution !== undefined && outputResolution !== "1080p")
+            throw new RangeError("unsupported output resolution");
           if (!validView(view)) throw new RangeError("view must be a non-negative safe integer");
-          if (msg.view !== undefined) {
+          if (msg.view !== undefined || outputResolution !== undefined) {
             const camera = (await eufy.getDevice(msg.sn)).camera?.();
             if (!camera || !cameraViews(camera).includes(view)) throw new RangeError("unsupported camera view");
+            if (outputResolution && !camera.outputResolutions?.().includes(outputResolution))
+              throw new RangeError("unsupported output resolution");
           }
-          const source = cameraView(msg.sn, view);
+          const source = cameraView(msg.sn, view, outputResolution);
           // Returns URLs; does NOT open the camera — the media connection does that.
           return reply({
             path: source.stream,

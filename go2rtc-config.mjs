@@ -1,7 +1,7 @@
 // Write go2rtc.yaml from the live device list, so a camera appears with nobody editing YAML.
 //
-// go2rtc pulls the bridge's normalized Annex-B feed directly and turns it into RTSP / WebRTC / MSE / HLS.
-// No ffmpeg wrapper is used: /stream emits decoder-ready Annex-B with stable four-byte start codes.
+// Video is pulled directly as normalized Annex-B unless TRANSCODE_H264 opts into FFmpeg.
+// Audio uses the upstream ADTS and Opus sources.
 //
 // The file contains real serials, so it is gitignored and generated at startup.
 import { writeFile, mkdir } from "node:fs/promises";
@@ -11,6 +11,27 @@ import { dirname } from "node:path";
 // include camera/video). This matches what HA turns into a camera entity — using deviceClass here
 // would miss a camera the SDK downgrades to "other" for sitting behind a HomeBase (not direct P2P).
 const isCamera = (d) => Boolean(d.stream);
+
+// How a camera's video reaches go2rtc's consumers: copied, or converted to H.264 for the cameras listed in
+// TRANSCODE_H264 (config.mjs says why). The height is -2, not go2rtc's -1, because x264 needs even
+// dimensions and -1 can come out odd.
+//
+// The rate cap keeps a converted keyframe near the size the eufy cameras send themselves. Uncapped, x264
+// made about 1.8 Mbit/s of an S340's dusk picture, some 470 packets in a keyframe's second, and those
+// reached a browser over WebRTC with holes in them. go2rtc resends nothing, so the decoder waited for a
+// clean keyframe that never came and the picture froze about 3 s in. A camera sending H.264 itself makes
+// about 0.4 Mbit/s with keyframes of about 100 packets and loses none on the same link. Capped, the
+// converted S340 lost no packet in 45 s.
+const RATE_CAP = "#raw=-maxrate 1500k -bufsize 1000k";
+function videoParams(cfg, sn) {
+  if (!cfg.transcodeH264?.includes(sn)) return "#video=copy";
+  const size = cfg.transcodeWidth ? `#width=${cfg.transcodeWidth}#height=-2` : "";
+  return `#video=h264${size}${RATE_CAP}`;
+}
+
+// Models whose raw feed codec is known, so ffmpeg is told the format instead of probing for it.
+const H264_MODELS = ["T8400", "T8410"];
+const HEVC_MODELS = ["T8170"]; // SoloCam S340 (verified HEVC Annex-B)
 
 export async function writeGo2rtcConfig(cfg, devices) {
   const cams = devices.filter(isCamera);
@@ -22,13 +43,34 @@ export async function writeGo2rtcConfig(cfg, devices) {
     `  listen: ":${cfg.go2rtcRtspPort ?? 8554}"`,
     "webrtc:",
     `  listen: ":${cfg.go2rtcWebrtcPort ?? 8555}"`,
+    "ffmpeg:",
+    '  eufy_h264: "-analyzeduration 0 -probesize 32768 -f h264 -i {input}"',
+    '  eufy_hevc: "-analyzeduration 0 -probesize 32768 -f hevc -i {input}"',
     "streams:",
   ];
   for (const d of cams) {
-    // Direct HTTP sources, one per optical view, without ffmpeg remuxing or transcoding.
-    // If the SDK advertises no optical inventory, retain the legacy serial stream.
-    for (const view of d.views ?? [{ id: d.sn, stream: d.stream }]) {
-      lines.push(`  ${view.id}: http://${cfg.selfHost}:${cfg.port}${view.stream}`);
+    // Known codecs matter only for explicitly transcoded video.
+    const input = H264_MODELS.includes(d.model)
+      ? "#input=eufy_h264"
+      : HEVC_MODELS.includes(d.model)
+        ? "#input=eufy_hevc"
+        : "";
+    // TRANSCODE_H264 names the physical camera, so every optical view it advertises is converted alike.
+    const video = videoParams(cfg, d.sn);
+    for (const view of (d.views ?? [{ id: d.sn, stream: d.stream }]).flatMap((view) => [
+      view,
+      ...(view.outputs ?? []),
+    ])) {
+      const base = `http://${cfg.selfHost}:${cfg.port}`;
+      const audioPath = view.stream.replace(/^\/stream\//, "/audio/");
+      lines.push(`  ${view.id}:`);
+      lines.push(
+        cfg.transcodeH264?.includes(d.sn)
+          ? `    - ffmpeg:${base}${view.stream}${video}#async${input}`
+          : `    - ${base}${view.stream}`,
+      );
+      lines.push(`    - ${base}${audioPath}`);
+      lines.push(`    - ffmpeg:${view.id}#audio=opus#raw=-af asetpts=N/SR/TB`);
     }
   }
   const yaml = lines.join("\n") + "\n";
