@@ -124,9 +124,7 @@ test("known indoor H.264 feeds stay direct", async () => {
   assert.deepEqual(sns, ["INDOOR1", "INDOOR2", "OTHER", "UNKNOWN"]);
   assert.ok(yaml.includes('ffmpeg:\n  eufy_h264: "-analyzeduration 0 -probesize 32768 -f h264 -i {input}"\n'));
   for (const sn of ["INDOOR1", "INDOOR2"]) {
-    assert.ok(
-      yaml.includes(`${sn}:\n    - http://127.0.0.1:3000/stream/${sn}\n`),
-    );
+    assert.ok(yaml.includes(`${sn}:\n    - http://127.0.0.1:3000/stream/${sn}\n`));
   }
   for (const sn of ["OTHER", "UNKNOWN"]) {
     assert.ok(yaml.includes(`${sn}:\n    - http://127.0.0.1:3000/stream/${sn}\n`));
@@ -143,9 +141,7 @@ test("known H.265 feeds stay direct by default", async () => {
   assert.ok(yaml.includes("SOLO:\n    - http://127.0.0.1:3000/stream/SOLO\n"));
   // The T8530 has sent both H.264 and H.265 depending on how its live view starts: keep the probe.
   assert.ok(yaml.includes("LOCK:\n    - http://127.0.0.1:3000/stream/LOCK\n"));
-  assert.ok(
-    yaml.includes("INDOOR:\n    - http://127.0.0.1:3000/stream/INDOOR\n"),
-  );
+  assert.ok(yaml.includes("INDOOR:\n    - http://127.0.0.1:3000/stream/INDOOR\n"));
 });
 
 test("the input selection also preserves advertised optical-view paths", async () => {
@@ -157,11 +153,7 @@ test("the input selection also preserves advertised optical-view paths", async (
       views: [{ id: "INDOOR_MAIN", stream: "/stream/INDOOR?view=main" }],
     },
   ]);
-  assert.ok(
-    yaml.includes(
-      "INDOOR_MAIN:\n    - http://127.0.0.1:3000/stream/INDOOR?view=main\n",
-    ),
-  );
+  assert.ok(yaml.includes("INDOOR_MAIN:\n    - http://127.0.0.1:3000/stream/INDOOR?view=main\n"));
 });
 
 // TRANSCODE_H264 lists physical cameras, so a dual-lens camera (an S4) has both of its views converted,
