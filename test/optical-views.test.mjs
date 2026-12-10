@@ -222,7 +222,7 @@ test("Full HD flows through advertised sources, HTTP and go2rtc without replacin
     assert.ok(
       config.includes(
         `  ${source.id}:\n` +
-          `    - ffmpeg:http://127.0.0.1:3000${source.stream}#video=copy#async\n` +
+          `    - http://127.0.0.1:3000${source.stream}\n` +
           `    - http://127.0.0.1:3000${audioPath}\n` +
           `    - ffmpeg:${source.id}#audio=opus#raw=-af asetpts=N/SR/TB`,
       ),
@@ -426,7 +426,5 @@ test("selected optical sources retain configured go2rtc ports", async (t) => {
   await writeGo2rtcConfig({ ...h.ctx.cfg, go2rtcConfig: file }, (await h.ws("devices.list")).devices);
   const yaml = await fs.readFile(file, "utf8");
   for (const port of [11984, 18554, 18555]) assert.ok(yaml.includes(`listen: ":${port}"`));
-  assert.ok(
-    yaml.includes(`${SN}_view_1:\n    - http://${h.ctx.cfg.selfHost}:${h.ctx.cfg.port}/stream/${SN}?view=1`),
-  );
+  assert.ok(yaml.includes(`${SN}_view_1:\n    - http://${h.ctx.cfg.selfHost}:${h.ctx.cfg.port}/stream/${SN}?view=1`));
 });
