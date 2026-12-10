@@ -67,6 +67,8 @@ export function createAnnexBNormalizer() {
     writableObjectMode: true,
     transform(frame, _encoding, callback) {
       try {
+        // Some SDK-compatible Readables carry raw Annex-B buffers in object mode.
+        if (Buffer.isBuffer(frame)) return callback(null, frame);
         if (!frame || !Buffer.isBuffer(frame.data)) return callback();
         if (!started) {
           if (!frame.keyframe) return callback();
