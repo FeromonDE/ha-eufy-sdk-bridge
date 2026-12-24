@@ -10,8 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { parse } from "yaml";
 
-import { writeGo2rtcConfig } from "../go2rtc-config.mjs";
+import { restreamCarriesLiveAudio, writeGo2rtcConfig } from "../go2rtc-config.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { createState } from "../src/state.mjs";
 import { createWsServer } from "../src/ws-server.mjs";
@@ -29,6 +30,61 @@ async function generate(extra = {}, devices = cams) {
   return { yaml: fs.readFileSync(file, "utf8"), sns };
 }
 
+function savedConfig(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "go2rtc-discovery-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { selfHost: "127.0.0.1", port: 3000, go2rtcAudio: true, go2rtcConfig: path.join(dir, "go2rtc.yaml") };
+}
+
+test("partial discovery preserves the saved camera's complete audio and optical-view sources", async (t) => {
+  const cfg = savedConfig(t);
+  await writeGo2rtcConfig(cfg, [
+    {
+      sn: "SAVED",
+      model: "T8410",
+      stream: "/stream/SAVED",
+      views: [{ id: "SAVED_view_1", stream: "/stream/SAVED?view=1" }],
+    },
+  ]);
+  const before = parse(fs.readFileSync(cfg.go2rtcConfig, "utf8")).streams.SAVED_view_1;
+
+  await writeGo2rtcConfig(cfg, [{ sn: "LATE", stream: "/stream/LATE" }]);
+
+  const after = parse(fs.readFileSync(cfg.go2rtcConfig, "utf8"));
+  assert.deepEqual(after.streams.SAVED_view_1, before);
+  assert.equal(after.streams.LATE.length, 3);
+});
+
+test("an empty discovery preserves previously generated streams", async (t) => {
+  const cfg = savedConfig(t);
+  await writeGo2rtcConfig(cfg, cams);
+  const before = parse(fs.readFileSync(cfg.go2rtcConfig, "utf8")).streams;
+
+  await writeGo2rtcConfig(cfg, []);
+
+  assert.deepEqual(parse(fs.readFileSync(cfg.go2rtcConfig, "utf8")).streams, before);
+});
+
+test("legacy inline streams survive discovery of a different camera", async (t) => {
+  const cfg = savedConfig(t);
+  const legacy = "ffmpeg:http://127.0.0.1:3000/stream/LEGACY#video=copy";
+  fs.writeFileSync(cfg.go2rtcConfig, `streams:\n  LEGACY: ${legacy}\n`);
+
+  await writeGo2rtcConfig(cfg, [{ sn: "LATE", stream: "/stream/LATE" }]);
+
+  assert.equal(parse(fs.readFileSync(cfg.go2rtcConfig, "utf8")).streams.LEGACY, legacy);
+});
+
+test("an unreadable saved registry is reported without overwriting its contents", async (t) => {
+  const cfg = savedConfig(t);
+  const broken = "streams: [unterminated\n";
+  fs.writeFileSync(cfg.go2rtcConfig, broken);
+
+  await assert.rejects(writeGo2rtcConfig(cfg, cams));
+
+  assert.equal(fs.readFileSync(cfg.go2rtcConfig, "utf8"), broken);
+});
+
 test("every camera video stream defaults to direct HTTP", async () => {
   const { yaml, sns } = await generate();
   assert.deepEqual(sns, ["CAM1", "CAM2"]);
@@ -39,10 +95,20 @@ test("each camera's audio is read by go2rtc itself, with an Opus loopback for We
   const { yaml } = await generate({ go2rtcAudio: true });
   assert.ok(
     yaml.includes(
-      "/stream/CAM1\n    - http://127.0.0.1:3000/audio/CAM1\n    - ffmpeg:CAM1#audio=opus#raw=-af asetpts=N/SR/TB\n",
+      "/stream/CAM1\n    - http://127.0.0.1:3000/audio/CAM1\n    - ffmpeg:CAM1#audio=opus#raw=eufy_audio_timestamps\n",
     ),
   );
+  assert.equal(parse(yaml).ffmpeg.eufy_audio_timestamps, "-af asetpts=N/SR/TB");
   assert.ok(!yaml.includes("audio=copy"), "an ffmpeg copy of raw ADTS fails on RTSP and loses the audio track");
+});
+
+test("a camera listed in NO_AUDIO gets no audio source and no Opus loopback, others keep theirs", async () => {
+  const { yaml } = await generate({ go2rtcAudio: true, noAudio: ["CAM1"] });
+  const { streams } = parse(yaml);
+  assert.deepEqual(streams.CAM1, ["http://127.0.0.1:3000/stream/CAM1"]);
+  assert.ok(streams.CAM2.includes("http://127.0.0.1:3000/audio/CAM2"));
+  assert.equal(restreamCarriesLiveAudio({ go2rtcAudio: true, noAudio: ["CAM1"] }, "CAM1"), false);
+  assert.equal(restreamCarriesLiveAudio({ go2rtcAudio: true, noAudio: ["CAM1"] }, "CAM2"), true);
 });
 
 test("secondary NVR audio and Opus loopback retain the advertised optical source", async () => {
@@ -60,7 +126,7 @@ test("secondary NVR audio and Opus loopback retain the advertised optical source
   ]);
   assert.ok(
     yaml.includes(
-      "CAMERA_S4_view_1:\n    - http://127.0.0.1:3000/stream/CAMERA_S4?view=1\n    - http://127.0.0.1:3000/audio/CAMERA_S4?view=1\n    - ffmpeg:CAMERA_S4_view_1#audio=opus#raw=-af asetpts=N/SR/TB\n",
+      "CAMERA_S4_view_1:\n    - http://127.0.0.1:3000/stream/CAMERA_S4?view=1\n    - http://127.0.0.1:3000/audio/CAMERA_S4?view=1\n    - ffmpeg:CAMERA_S4_view_1#audio=opus#raw=eufy_audio_timestamps\n",
     ),
   );
 });
@@ -68,7 +134,7 @@ test("secondary NVR audio and Opus loopback retain the advertised optical source
 // An H.265 camera plays nowhere that lacks an H.265 decoder (a Pi's Chromium, WebRTC in desktop Chrome),
 // so a listed camera is converted to H.264, scaled, with an even height, and rate-capped (go2rtc-config.mjs
 // says why: uncapped, the live view froze); the rest are still copied.
-const CAP = "#raw=-maxrate 1500k -bufsize 1000k";
+const CAP = "#raw=eufy_video_rate_cap";
 
 test("a camera listed for transcoding is converted to H.264 at the set width, rate-capped", async () => {
   const { yaml } = await generate({ transcodeH264: ["CAM2"], transcodeWidth: 1280 });
@@ -223,4 +289,35 @@ test("audio sources are absent by default", async () => {
   const { yaml } = await generate(loadConfig({}).cfg);
   assert.doesNotMatch(yaml, /\/audio\/|#audio=/);
   assert.equal(yaml, (await generate()).yaml);
+});
+
+test("go2rtc config includes the backchannel source only for talkback-capable cameras (primary view)", async () => {
+  const { yaml } = await generate({}, [
+    {
+      sn: "TALKCAM",
+      model: "T8200",
+      stream: "/stream/TALKCAM",
+      canTalk: true,
+      views: [
+        { view: 0, id: "TALKCAM", stream: "/stream/TALKCAM" },
+        { view: 1, id: "TALKCAM_view_1", stream: "/stream/TALKCAM?view=1" },
+      ],
+    },
+    { sn: "SILENTCAM", model: "T8500", stream: "/stream/SILENTCAM", canTalk: false },
+  ]);
+  const streams = parse(yaml).streams;
+  assert.ok(streams.TALKCAM.some((s) => s.includes("/talkback/TALKCAM#backchannel=1#format=pcm#audio=alaw/8000")));
+  assert.ok(!streams.TALKCAM_view_1.some((s) => s.includes("#backchannel=1")));
+  assert.ok(!streams.SILENTCAM.some((s) => s.includes("#backchannel=1")));
+});
+
+test("turning audio off removes old audio sources even while discovery is incomplete", async (t) => {
+  const cfg = savedConfig(t);
+  await writeGo2rtcConfig(cfg, cams);
+  assert.equal(parse(fs.readFileSync(cfg.go2rtcConfig, "utf8")).streams.CAM1.length, 3);
+  cfg.go2rtcAudio = false;
+  await writeGo2rtcConfig(cfg, []);
+  const { streams } = parse(fs.readFileSync(cfg.go2rtcConfig, "utf8"));
+  assert.deepEqual(streams.CAM1, ["http://127.0.0.1:3000/stream/CAM1"]);
+  assert.deepEqual(streams.CAM2, ["http://127.0.0.1:3000/stream/CAM2"]);
 });

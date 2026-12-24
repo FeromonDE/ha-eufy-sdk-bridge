@@ -17,6 +17,11 @@ test("TRANSCODE_H264: empty by default, a comma- or space-separated list of seri
   ]);
 });
 
+test("NO_AUDIO: empty by default, a comma- or space-separated list of serials otherwise", () => {
+  assert.deepEqual(loadConfig(base).cfg.noAudio, []);
+  assert.deepEqual(loadConfig({ ...base, NO_AUDIO: "T8410A, T8410B" }).cfg.noAudio, ["T8410A", "T8410B"]);
+});
+
 test("TRANSCODE_WIDTH: 1280 by default, a custom width honoured, anything else keeps the camera's size", () => {
   assert.equal(loadConfig(base).cfg.transcodeWidth, 1280);
   assert.equal(loadConfig({ ...base, TRANSCODE_WIDTH: "" }).cfg.transcodeWidth, 1280); // exported empty
@@ -89,4 +94,10 @@ test("GO2RTC_AUDIO is off by default and can be explicitly enabled", () => {
   for (const value of ["1", "true", "on", "yes"]) {
     assert.equal(loadConfig({ ...base, GO2RTC_AUDIO: value }).cfg.go2rtcAudio, true);
   }
+});
+
+test("EUFY_VAULT_PASSWORD is read when set and absent otherwise", () => {
+  assert.equal(loadConfig(base).cfg.vaultPassword, undefined);
+  assert.equal(loadConfig({ ...base, EUFY_VAULT_PASSWORD: "" }).cfg.vaultPassword, undefined);
+  assert.equal(loadConfig({ ...base, EUFY_VAULT_PASSWORD: "123456" }).cfg.vaultPassword, "123456");
 });

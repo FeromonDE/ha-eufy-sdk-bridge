@@ -199,3 +199,11 @@ test("guard-mode poll targets only HomeBase and publishes param 1224 changes", a
   await rt.pollArmingModes();
   assert.equal(sent.length, 1);
 });
+
+test("SDK 0.7 does not start the removed legacy guard-mode poll", async () => {
+  const ctx = { eufy: { api: {} }, state: { armingOverrides: new Map(), timers: { armingPoll: null } } };
+  const rt = createArmingRealtime(ctx);
+  assert.equal(rt.startArmingPoll([{ sn: "HB3", codec: "station", state: { armingMode: 1 } }]), 0);
+  assert.equal(ctx.state.timers.armingPoll, null);
+  await rt.pollArmingModes();
+});

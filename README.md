@@ -14,6 +14,7 @@ RTSP / WebRTC / MSE / HLS with nothing else to install.
 WS    :3000/ws                     control, state, events     ← the frontend talks to this
 HTTP  :3000/stream/<sn>            live video (Annex-B)       ← go2rtc pulls this
 HTTP  :3000/audio/<sn>             live audio (ADTS AAC)      ← and this, next to the video
+HTTP  :3000/talkback/<sn>          POST ADTS AAC to speaker   ← bundled go2rtc backchannel (loopback only)
 HTTP  :3000/snapshot/<sn>          a JPEG still
 HTTP  :3000/clip/<sn>              the latest detection's recording, as an mp4 (HomeBase 2)
 HTTP  :3000/recordings/<sn>        a camera's recordings today (HomeBase 3)
@@ -24,6 +25,22 @@ HTTP  :3000/healthz                which cameras are streaming
 Video is deliberately **not** on the WebSocket: the WS hands back a URL, and _connecting to that URL
 is what starts the camera — disconnecting is what stops it_. There is no "stream is running" flag to
 drift out of sync.
+
+Camera summaries advertise SDK-supported optical views and their stream, snapshot and go2rtc source
+identifiers. A secondary optic uses `?view=<view>` on the HTTP endpoints; the primary URLs stay unchanged.
+See [optical views](./docs/ws-protocol.md#optical-views) for selection, older-SDK behavior and per-view stills.
+
+Camera discovery is reconciled with the bundled go2rtc every 30 seconds. A camera learned after login
+becomes available without restarting the bridge. An incomplete discovery keeps saved video and audio
+sources, while a confirmed SDK `deviceRemoved` event retires that camera and its optical views.
+
+`restreamAudio`, on the camera and on each view, is true only when that view's RTSP restream carries
+live audio and will answer RTSP DESCRIBE immediately: `STREAM_INSTANT_START` is on, the video primer
+applies to that view (a kept keyframe, or the `STREAM_PLACEHOLDER` stand-in for a model with a known codec), and a saved audio format
+lets `/audio` answer at once. The bridge learns that format from `/audio` and from the first audio frame
+of a primary `/stream` opened through the SDK `live()` consumer, which is how a battery camera is watched.
+It is false otherwise, including before any live audio has been heard and on every secondary view. It is also false unless `GO2RTC_AUDIO=1` and the camera is not listed in `NO_AUDIO`. See
+[`restreamAudio`](./docs/ws-protocol.md#restreamaudio).
 
 ## Run it
 
@@ -40,7 +57,8 @@ or with Compose (`cp .env.example .env` first): `docker compose up -d`.
 
 By default (`GO2RTC_AUDIO=0`), go2rtc serves video-only streams for all cameras and optical views,
 without the AAC source or the FFmpeg Opus loopback. To enable live audio, set `GO2RTC_AUDIO=1` in the
-container environment (or `.env` for Compose) and recreate the container. Direct `/audio` endpoints, camera
+container environment (or `.env` for Compose) and recreate the container. With audio enabled, `NO_AUDIO`
+can exclude cameras by serial (comma-separated). Direct `/audio` endpoints, camera
 microphone settings and recorded clips are unaffected.
 
 > **Password with `#`, `$`, spaces or quotes?** Wrap it in single quotes in `.env`
@@ -93,7 +111,8 @@ Every PR into `main` or `dev` runs the CI gate ([`.github/workflows/ci.yml`](./.
 
 ## NVR Full-HD output
 
-With an SDK route that advertises `camera.outputResolutions()`, each optical view also
+SDK 0.7.0 no longer exposes native NVR output resolution selection. The bridge keeps its
+compatibility path for older SDK routes. With an SDK route that advertises `camera.outputResolutions()`, each optical view also
 contains `outputs` descriptors for supported alternate output sizes. Full HD uses
 `outputResolution=1080p` on the HTTP stream/snapshot request and on the WebSocket
 `stream.start` request. Each alternate has a distinct go2rtc ID ending in
