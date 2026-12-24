@@ -102,7 +102,7 @@ export function createArmingRealtime(ctx) {
    */
   let pollBusy = false;
   async function pollArmingModes() {
-    if (pollBusy) return;
+    if (pollBusy || typeof ctx.eufy.api?.getDeviceParamList !== "function") return;
     pollBusy = true;
     try {
       for (const sn of stationSns) {
@@ -127,7 +127,9 @@ export function createArmingRealtime(ctx) {
       const mode = asMode(station?.state?.armingMode);
       if (mode !== undefined) lastModes.set(station.sn, mode);
     }
-    if (!stationSns.length) return 0;
+    // 0.7 removed getDeviceParamList. Native P2P/push/propertyChanged events still
+    // deliver guard modes; avoid an unsupported call (or an account-wide poll that wakes cameras).
+    if (!stationSns.length || typeof ctx.eufy.api?.getDeviceParamList !== "function") return 0;
     void pollArmingModes();
     if (!ctx.state.timers.armingPoll) {
       ctx.state.timers.armingPoll = setInterval(() => void pollArmingModes(), ARMING_POLL_MS);
